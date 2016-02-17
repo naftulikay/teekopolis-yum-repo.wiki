@@ -63,3 +63,49 @@ outputs:
       bucket: $S3_BUCKET
       layout: repo/$distro-$releasever
 ```
+
+## rpmbuild.yml
+
+```
+---
+with:
+ - ffmpeg
+ - lame
+targets:
+  # only build for fedora 23 64bit, ignore global settings
+ - fedora-23-x86_64
+```
+
+## Idempotent SRPM Builds
+
+In order to achieve idempotent SRPM builds, we do the following logic check before compiling a SRPM:
+
+```
+def should_build(pkg_info):
+    # if there's no SRPM built, build it
+    if not srpm_exists(pkg_info):
+        return True
+
+    srpm = get_srpm(pkg_info)
+
+    # if the spec is newer than the SRPM
+    if pkg_info.spec.mtime > srpm.mtime:
+        return True
+
+    # or one of the source files is newer than the SRPM
+    if max(map(lambda s: s.mtime, pkg_info.sources)) > srpm.mtime:
+        return True
+
+    # or one of the patches is newer than the SRPM
+    if max(map(lambda p: p.mtime, pkg_info.patches)) > srpm.mtime:
+        return True
+
+    # or the number of patches and sources is different than what the SRPM contains
+    if len(srpm.non_spec_files) != (len(pkg_info.patches) + len(pkg_info.sources)):
+        return True
+
+    # otherwise don't rebuild
+    return False
+```
+
+This will cause us to only rebuild SRPMs when _absolutely_ necessary.

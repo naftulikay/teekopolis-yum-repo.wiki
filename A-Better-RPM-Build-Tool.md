@@ -109,3 +109,45 @@ def should_build(pkg_info):
 ```
 
 This will cause us to only rebuild SRPMs when _absolutely_ necessary.
+
+## Dependency Tree Package Builds
+
+Before building any actual output RPMs, this tool will gather a dependency tree of all packages that this repository would build with their versions, epochs, etc. This data will then be assembled into a tree and then ultimately a set of what to build in what order.
+
+HandBrake has a lot of dependencies on other libraries built by our repository, so it's a good example. HandBrake depends on a system FFMPEG (in our repository at least), and FFMPEG depends on a slew of other libraries built by this project:
+
+```
+handbrake:
+    - lame
+    - ffmpeg:
+          - lame
+          - mfx
+          - fdk_aac
+    - fdk_aac
+```
+
+By starting at the very bottom-most child of the list, we can ensure that things are built in the right order. To parse these dependencies, we need two things:
+
+ 1. For each spec file that will be built in our repository, we need a list of all packages which will be built from that spec file. For FFMPEG, this list is quite long, for example:
+
+    ```
+    ffmpeg
+    ffmpeg-devel (virtual)
+    ffmpeg-libs (virtual)
+    libavcodec
+    libavcodec-devel
+    libavformat
+    libavformat-devel
+    ```
+
+   After extracting this, we can know what version will be built by looking at the `Version`, `Release`, and `Epoch` tags if present.
+
+ 1. For each spec file that will be built, we need to extract all build requirements by grabbing all `BuildRequires` tags. 
+
+Once we have these two sources of data, we can just grab the union of these two things for every package and determine each package that has inter-repository dependencies.
+
+For example, `handbrake.spec` declares `BuildRequires: ffmpeg-devel` which is built by `ffmpeg.spec`. Now, `ffmpeg.spec` depends on `libmfx-devel`, which is provided by `libmfx.spec`. Since `libmfx.spec` doesn't have any dependencies on projects built within the repository, we can start by building that first. We can also see that `lame.spec` and `libfdk-aac.spec` can also be built as they are also leaves of the dependency tree. 
+
+After determining order, we will do something similar to SRPMs above by comparing the mtime of source RPMs to actual RPMs, paired with version information. If an SRPM for a given version is newer than its output RPM, rebuild the RPM. Builds should always work as expected, even if the version number is not incremented by a developer. It's a bad idea to redistribute the same version of an RPM with different contents, but we're a build tool and we're going to build it if it changed.
+
+If `libmfx.spec` has been updated, we will suggest rebuilding dependent packages, but we won't take that action for you. If, for instance, x265 has changed its shared library version number in a newer release, that's the packager's job to determine and fix. 
